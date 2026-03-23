@@ -695,6 +695,195 @@ function DeadStockTab({ items }) {
   );
 }
 
+function RelocationTab({ items, positions, setPositions }) {
+  const [search, setSearch] = useState("");
+  const [filterCat, setFilterCat] = useState("all");
+  const [filterDone, setFilterDone] = useState("todo");
+
+  // Priority order: D first, then C, then C+, then B, then B+
+  // Only show items WITH stock (0 ks = position already free)
+  const allItems = useMemo(() => {
+    const catOrder = { "D": 0, "C": 1, "C+": 2, "B": 3, "B+": 4, "A": 5, "A+": 6 };
+    return [...items]
+      .filter(i => i.category !== "A+" && i.category !== "A") // A+ a A jsou OK
+      .filter(i => i.qtyInStock > 0) // skip 0 ks - position already free
+      .sort((a, b) => (catOrder[a.category] || 9) - (catOrder[b.category] || 9));
+  }, [items]);
+
+  const idealZone = {
+    "A+": { label: "PALETA", color: "#92400E", bg: "#FEF3C7" },
+    "A":  { label: "PATRO C · Zlatá zóna", color: "#14532D", bg: "#DCFCE7" },
+    "B+": { label: "PATRO C", color: "#1E40AF", bg: "#EFF6FF" },
+    "B":  { label: "PATRO C nebo B", color: "#5B21B6", bg: "#F5F3FF" },
+    "C+": { label: "PATRO B nebo A", color: "#9A3412", bg: "#FFF7ED" },
+    "C":  { label: "PATRO A", color: "#475569", bg: "#F1F5F9" },
+    "D":  { label: "LIKVIDACE", color: "#9F1239", bg: "#FFF1F2" },
+  };
+
+  function update(key, field, value, item) {
+    setPositions(prev => {
+      const updated = {
+        ...prev,
+        [key]: {
+          ...prev[key],
+          [field]: value,
+          lastMoved: field === "moved" && value ? new Date().toLocaleDateString("cs-CZ") : prev[key]?.lastMoved,
+          itemName: item.name,
+          itemSize: item.size,
+        }
+      };
+      save(SK.positions, updated);
+      return updated;
+    });
+  }
+
+  const filtered = useMemo(() => {
+    let list = allItems;
+    if (filterCat !== "all") list = list.filter(i => i.category === filterCat);
+    if (filterDone === "todo") list = list.filter(i => !positions[i.id+"_"+(i.size||"")]?.moved);
+    if (filterDone === "done") list = list.filter(i => positions[i.id+"_"+(i.size||"")]?.moved);
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      list = list.filter(i => i.id?.toLowerCase().includes(q) || i.name?.toLowerCase().includes(q) || i.ean?.toLowerCase().includes(q));
+    }
+    return list.slice(0, 150);
+  }, [allItems, filterCat, filterDone, search, positions]);
+
+  const stats = useMemo(() => ({
+    total: allItems.length,
+    done: allItems.filter(i => positions[i.id+"_"+(i.size||"")]?.moved).length,
+    D: allItems.filter(i => i.category === "D").length,
+    C: allItems.filter(i => i.category === "C").length,
+    Cplus: allItems.filter(i => i.category === "C+").length,
+  }), [allItems, positions]);
+
+  return (
+    <div>
+      <div style={{ marginBottom: 14 }}>
+        <h2 style={{ fontSize: 20, fontWeight: 900, margin: "0 0 4px", color: "#1E293B" }}>🔄 Přemístění zásob</h2>
+        <p style={{ margin: 0, fontSize: 13, color: "#64748B" }}>Postupné přemísťování produktů na správná místa</p>
+      </div>
+
+      {/* Stats */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
+        <div style={{ background: "#F0FDF4", border: "1px solid #86EFAC", borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 22, fontWeight: 900, color: "#16A34A" }}>{stats.done}</div>
+          <div style={{ fontSize: 10, color: "#94A3B8" }}>✅ Přemístěno</div>
+        </div>
+        <div style={{ background: "#F1F5F9", border: "1px solid #CBD5E1", borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 22, fontWeight: 900, color: "#475569" }}>{stats.total - stats.done}</div>
+          <div style={{ fontSize: 10, color: "#94A3B8" }}>⏳ Čeká</div>
+        </div>
+        <div style={{ background: "#FFF1F2", border: "1px solid #FDA4AF", borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 22, fontWeight: 900, color: "#E11D48" }}>{stats.D}</div>
+          <div style={{ fontSize: 10, color: "#94A3B8" }}>☠️ D → Patro A</div>
+        </div>
+      </div>
+
+      {/* Progress bar */}
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 4 }}>
+          <span style={{ color: "#64748B", fontWeight: 700 }}>Celkový postup</span>
+          <span style={{ color: "#4F46E5", fontWeight: 900 }}>{stats.total > 0 ? Math.round(stats.done/stats.total*100) : 0} %</span>
+        </div>
+        <div style={{ height: 10, background: "#E2E8F0", borderRadius: 99, overflow: "hidden" }}>
+          <div style={{ height: "100%", width: `${stats.total > 0 ? (stats.done/stats.total*100) : 0}%`, background: "linear-gradient(90deg, #22C55E, #4F46E5)", borderRadius: 99, transition: "width 0.5s" }} />
+        </div>
+      </div>
+
+      {/* Priority info */}
+      <div style={{ background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 10, padding: "10px 14px", marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, fontSize: 12, color: "#92400E", marginBottom: 4 }}>📋 Pořadí přemísťování</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {[["☠️ D", "#E11D48"], ["💤 C", "#64748B"], ["🔄 C+", "#EA580C"], ["📋 B", "#7C3AED"], ["📦 B+", "#2563EB"]].map(([label, color]) => (
+            <span key={label} style={{ fontSize: 11, fontWeight: 700, color, background: "#fff", borderRadius: 6, padding: "2px 8px", border: `1px solid ${color}30` }}>{label}</span>
+          ))}
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+        <div style={{ position: "relative", flex: 1, minWidth: 150 }}>
+          <span style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", fontSize: 13 }}>🔍</span>
+          <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Hledat produkt..."
+            style={{ width: "100%", border: "1px solid #E2E8F0", borderRadius: 9, padding: "8px 11px 8px 30px", fontSize: 13, outline: "none", boxSizing: "border-box", background: "#F8FAFC" }} />
+        </div>
+        <div style={{ display: "flex", gap: 3 }}>
+          {["all","D","C","C+","B","B+"].map(f => (
+            <button key={f} onClick={() => setFilterCat(f)} style={{ padding: "6px 8px", borderRadius: 7, border: "none", cursor: "pointer", fontWeight: 800, fontSize: 11, background: filterCat===f ? "#4F46E5" : "#F1F5F9", color: filterCat===f ? "#fff" : "#64748B" }}>{f==="all"?"VŠE":f}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 3 }}>
+          {[["todo","⏳ Čeká"],["done","✅ Hotovo"],["all","Vše"]].map(([v,l]) => (
+            <button key={v} onClick={() => setFilterDone(v)} style={{ padding: "6px 8px", borderRadius: 7, border: "none", cursor: "pointer", fontWeight: 700, fontSize: 11, background: filterDone===v ? "#16A34A" : "#F1F5F9", color: filterDone===v ? "#fff" : "#64748B" }}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ fontSize: 11, color: "#94A3B8", marginBottom: 7 }}>
+        Zobrazeno {filtered.length} z {allItems.filter(i => {
+          if (filterCat !== "all" && i.category !== filterCat) return false;
+          if (filterDone === "todo") return !positions[i.id+"_"+(i.size||"")]?.moved;
+          if (filterDone === "done") return positions[i.id+"_"+(i.size||"")]?.moved;
+          return true;
+        }).length.toLocaleString()}
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: "55vh", overflowY: "auto", paddingRight: 4 }}>
+        {filtered.map(item => {
+          const key = item.id + "_" + (item.size || "");
+          const p = positions[key] || {};
+          const isMoved = !!p.moved;
+          const zone = idealZone[item.category];
+
+
+          return (
+            <div key={key} style={{
+              background: isMoved ? "#F0FDF4" : item.category === "D" ? "#FFF8F8" : "#fff",
+              border: `1px solid ${isMoved ? "#86EFAC" : item.category === "D" ? "#FCA5A5" : "#E2E8F0"}`,
+              borderRadius: 10, padding: "10px 12px",
+              display: "flex", alignItems: "center", gap: 8,
+              opacity: isMoved ? 0.7 : 1,
+            }}>
+              {/* Checkbox */}
+              <button onClick={() => update(key, "moved", !isMoved, item)} style={{
+                width: 28, height: 28, borderRadius: 7, border: `2px solid ${isMoved ? "#16A34A" : "#CBD5E1"}`,
+                background: isMoved ? "#16A34A" : "#fff", color: "#fff", fontSize: 14,
+                cursor: "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+              }}>{isMoved ? "✓" : ""}</button>
+
+              <CatBadge cat={item.category} />
+
+
+
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13, color: isMoved ? "#94A3B8" : "#1E293B", textDecoration: isMoved ? "line-through" : "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</div>
+                <div style={{ fontSize: 10, color: "#94A3B8", fontFamily: "monospace" }}>{item.id}{item.size ? ` · ${item.size}` : ""}</div>
+              </div>
+
+              {/* Ideal zone */}
+              <div style={{ background: zone.bg, borderRadius: 6, padding: "2px 7px", flexShrink: 0, textAlign: "center" }}>
+                <div style={{ fontSize: 10, fontWeight: 800, color: zone.color }}>{zone.label}</div>
+              </div>
+
+              {/* Stock */}
+              <div style={{ textAlign: "right", flexShrink: 0, minWidth: 36 }}>
+                <div style={{ fontWeight: 900, fontSize: 14, color: item.qtyInStock < 10 ? "#F59E0B" : "#64748B" }}>{item.qtyInStock}</div>
+                <div style={{ fontSize: 9, color: "#94A3B8" }}>ks</div>
+              </div>
+
+              {isMoved && p.lastMoved && (
+                <div style={{ fontSize: 9, color: "#94A3B8", flexShrink: 0 }}>{p.lastMoved}</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+
 function SearchTab({ items, positions }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
@@ -818,6 +1007,7 @@ const TABS = [
   { id: "floorc", label: "Patro C", icon: "🏭" },
   { id: "floorb", label: "Patro B", icon: "📦" },
   { id: "dead", label: "Mrtv. zásoby", icon: "☠️" },
+  { id: "relocation", label: "Přemístění", icon: "🔄" },
   { id: "search", label: "Hledat", icon: "🔍" },
 ];
 
@@ -899,6 +1089,7 @@ export default function App() {
         {activeTab === "floorc" && itemsWithChanges && <FloorCTab items={itemsWithChanges} />}
         {activeTab === "floorb" && itemsWithChanges && <FloorBTab items={itemsWithChanges} />}
         {activeTab === "dead" && itemsWithChanges && <DeadStockTab items={itemsWithChanges} />}
+        {activeTab === "relocation" && itemsWithChanges && <RelocationTab items={itemsWithChanges} positions={positions} setPositions={setPositions} />}
         {activeTab === "search" && itemsWithChanges && <SearchTab items={itemsWithChanges} positions={positions} />}
         {activeTab !== "import" && !currentItems && (
           <div style={{ textAlign: "center", padding: "60px 24px" }}>
