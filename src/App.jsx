@@ -130,30 +130,26 @@ function ChangePill({ change, prevCategory, category }) {
 
 // ── EXCEL EXPORT ────────────────────────────────
 function exportToExcel(items) {
-  const cats = ["A+", "A", "B+", "B", "C+", "C", "D"];
-  const headers = ["Poradi", "Kategorie", "ID", "EAN", "Nazev", "Velikost", "Znacka", "Prodano 28D", "Na sklade", "Prodeje 28D Kc", "Prodeje 180D Kc", "Umisteni"];
   const zones = {
     "A+": "Paleta", "A": "Patro C - zlata zona (police 7-9)",
     "B+": "Patro C (police 4-12)", "B": "Patro C nebo B",
     "C+": "Patro A nebo B", "C": "Patro A - zvazit slevu", "D": "Likvidace"
   };
-  let csv = "\uFEFF";
-  cats.forEach(cat => {
-    const catItems = items.filter(i => i.category === cat);
-    if (!catItems.length) return;
-    csv += "\n=== KATEGORIE " + cat + " (" + catItems.length + " SKU) ===\n";
-    csv += headers.join(";") + "\n";
-    catItems.forEach(item => {
-      csv += [
-        item.rank, item.category, item.id, item.ean,
-        "\"" + (item.name||"").replace(/\"/g,"'") + "\"",
-        item.size, item.brand,
-        item.qtySold28D, item.qtyInStock,
-        (item.sales28D||0).toFixed(2),
-        (item.sales180D||0).toFixed(2),
-        zones[item.category] || ""
-      ].join(";") + "\n";
-    });
+  const headers = ["Poradi","Kategorie","ID","EAN","Nazev","Velikost","Znacka","Prodano 28D","Na sklade","Prodeje 28D Kc","Prodeje 180D Kc","Umisteni"];
+  let csv = "\uFEFF" + headers.join(";") + "\n";
+  // Sort: A+ first, then A, B+, B, C+, C, D
+  const catOrder = {"A+":1,"A":2,"B+":3,"B":4,"C+":5,"C":6,"D":7};
+  const sorted = [...items].sort((a,b) => (catOrder[a.category]||9)-(catOrder[b.category]||9));
+  sorted.forEach(item => {
+    csv += [
+      item.rank, item.category, item.id, item.ean,
+      "\"" + (item.name||"").replace(/\"/g,"'") + "\"",
+      item.size || "", item.brand || "",
+      item.qtySold28D, item.qtyInStock,
+      (item.sales28D||0).toFixed(2),
+      (item.sales180D||0).toFixed(2),
+      zones[item.category] || ""
+    ].join(";") + "\n";
   });
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -695,6 +691,111 @@ function DeadStockTab({ items }) {
   );
 }
 
+function FloorATab({ items, positions }) {
+  const [search, setSearch] = useState("");
+  const [filterCat, setFilterCat] = useState("all");
+  const [filterMoved, setFilterMoved] = useState("all");
+
+  const floorA = useMemo(() => 
+    items.filter(i => (i.category === "D" || i.category === "C") && i.qtyInStock > 0)
+      .sort((a, b) => {
+        if (a.category !== b.category) return a.category === "D" ? -1 : 1;
+        return b.qtyInStock - a.qtyInStock;
+      }), [items]);
+
+  const counts = useMemo(() => ({
+    D: floorA.filter(i => i.category === "D").length,
+    C: floorA.filter(i => i.category === "C").length,
+    moved: floorA.filter(i => positions[i.id+"_"+(i.size||"")]?.moved).length,
+  }), [floorA, positions]);
+
+  const filtered = useMemo(() => {
+    let list = floorA;
+    if (filterCat !== "all") list = list.filter(i => i.category === filterCat);
+    if (filterMoved === "done") list = list.filter(i => positions[i.id+"_"+(i.size||"")]?.moved);
+    if (filterMoved === "todo") list = list.filter(i => !positions[i.id+"_"+(i.size||"")]?.moved);
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      list = list.filter(i => i.id?.toLowerCase().includes(q) || i.name?.toLowerCase().includes(q));
+    }
+    return list.slice(0, 200);
+  }, [floorA, filterCat, filterMoved, search, positions]);
+
+  return (
+    <div>
+      <div style={{ marginBottom: 14 }}>
+        <h2 style={{ fontSize: 20, fontWeight: 900, margin: "0 0 4px", color: "#1E293B" }}>🏔️ Patro A — ležáci</h2>
+        <p style={{ margin: 0, fontSize: 13, color: "#64748B" }}>Kategorie D a C — produkty které sem patří</p>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
+        <div style={{ background: "#FFF1F2", border: "1px solid #FDA4AF", borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 22, fontWeight: 900, color: "#E11D48" }}>{counts.D}</div>
+          <CatBadge cat="D" />
+          <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 3 }}>Mrtvé zásoby</div>
+        </div>
+        <div style={{ background: "#F1F5F9", border: "1px solid #CBD5E1", borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 22, fontWeight: 900, color: "#64748B" }}>{counts.C}</div>
+          <CatBadge cat="C" />
+          <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 3 }}>Pomalé zásoby</div>
+        </div>
+        <div style={{ background: "#F0FDF4", border: "1px solid #86EFAC", borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+          <div style={{ fontSize: 22, fontWeight: 900, color: "#16A34A" }}>{counts.moved}</div>
+          <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 4 }}>✅ Přemístěno sem</div>
+        </div>
+      </div>
+
+      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 10, padding: "10px 14px", marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, fontSize: 12, color: "#475569" }}>💡 Co s těmito produkty?</div>
+        <div style={{ fontSize: 11, color: "#64748B", marginTop: 3 }}>
+          <span style={{ color: "#E11D48", fontWeight: 700 }}>D (mrtvé zásoby)</span> — výprodej, sleva, likvidace. 
+          <span style={{ color: "#64748B", fontWeight: 700 }}> C (pomalé)</span> — nechat v patře A, sledovat trendy.
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+        <div style={{ position: "relative", flex: 1, minWidth: 140 }}>
+          <span style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", fontSize: 13 }}>🔍</span>
+          <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Hledat..."
+            style={{ width: "100%", border: "1px solid #E2E8F0", borderRadius: 9, padding: "8px 11px 8px 30px", fontSize: 13, outline: "none", boxSizing: "border-box", background: "#F8FAFC" }} />
+        </div>
+        <div style={{ display: "flex", gap: 3 }}>
+          {["all","D","C"].map(f => (
+            <button key={f} onClick={() => setFilterCat(f)} style={{ padding: "6px 10px", borderRadius: 7, border: "none", cursor: "pointer", fontWeight: 800, fontSize: 11, background: filterCat===f ? "#4F46E5" : "#F1F5F9", color: filterCat===f ? "#fff" : "#64748B" }}>{f==="all"?"VŠE":f}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 3 }}>
+          {[["all","Vše"],["todo","⏳ Čeká"],["done","✅ Přemístěno"]].map(([v,l]) => (
+            <button key={v} onClick={() => setFilterMoved(v)} style={{ padding: "6px 8px", borderRadius: 7, border: "none", cursor: "pointer", fontWeight: 700, fontSize: 11, background: filterMoved===v ? "#16A34A" : "#F1F5F9", color: filterMoved===v ? "#fff" : "#64748B" }}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ fontSize: 11, color: "#94A3B8", marginBottom: 7 }}>Zobrazeno {filtered.length} z {floorA.length.toLocaleString()}</div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: "52vh", overflowY: "auto" }}>
+        {filtered.map(item => {
+          const key = item.id + "_" + (item.size || "");
+          const p = positions[key] || {};
+          const isMoved = !!p.moved;
+          return (
+            <div key={key} style={{ display: "flex", alignItems: "center", gap: 7, padding: "8px 11px", background: isMoved ? "#F0FDF4" : item.category === "D" ? "#FFF8F8" : "#fff", border: `1px solid ${isMoved ? "#86EFAC" : item.category === "D" ? "#FCA5A5" : "#F1F5F9"}`, borderRadius: 9, opacity: isMoved ? 0.8 : 1 }}>
+              <span style={{ fontSize: 14 }}>{isMoved ? "✅" : item.category === "D" ? "☠️" : "💤"}</span>
+              <CatBadge cat={item.category} />
+              <span style={{ fontFamily: "monospace", fontSize: 11, color: "#94A3B8", minWidth: 105, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.id}</span>
+              <span style={{ fontSize: 13, color: isMoved ? "#94A3B8" : "#1E293B", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textDecoration: isMoved ? "line-through" : "none" }}>{item.name}</span>
+              <span style={{ fontSize: 11, color: "#94A3B8", minWidth: 28 }}>{item.size}</span>
+              <span style={{ fontFamily: "monospace", fontSize: 11, fontWeight: 700, color: item.qtyInStock < 10 ? "#F59E0B" : "#94A3B8", minWidth: 40, textAlign: "right" }}>{item.qtyInStock} ks</span>
+              {isMoved && p.lastMoved && <span style={{ fontSize: 9, color: "#94A3B8", minWidth: 50 }}>{p.lastMoved}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+
 function RelocationTab({ items, positions, setPositions }) {
   const [search, setSearch] = useState("");
   const [filterCat, setFilterCat] = useState("all");
@@ -705,9 +806,13 @@ function RelocationTab({ items, positions, setPositions }) {
   const allItems = useMemo(() => {
     const catOrder = { "D": 0, "C": 1, "C+": 2, "B": 3, "B+": 4, "A": 5, "A+": 6 };
     return [...items]
-      .filter(i => i.category !== "A+" && i.category !== "A") // A+ a A jsou OK
-      .filter(i => i.qtyInStock > 0) // skip 0 ks - position already free
-      .sort((a, b) => (catOrder[a.category] || 9) - (catOrder[b.category] || 9));
+      .filter(i => i.category !== "A+" && i.category !== "A")
+      .filter(i => i.qtyInStock > 0)
+      .sort((a, b) => {
+        const catDiff = (catOrder[a.category] || 9) - (catOrder[b.category] || 9);
+        if (catDiff !== 0) return catDiff;
+        return b.qtyInStock - a.qtyInStock; // within same category: most stock first
+      });
   }, [items]);
 
   const idealZone = {
@@ -1007,6 +1112,7 @@ const TABS = [
   { id: "floorc", label: "Patro C", icon: "🏭" },
   { id: "floorb", label: "Patro B", icon: "📦" },
   { id: "dead", label: "Mrtv. zásoby", icon: "☠️" },
+  { id: "floora", label: "Patro A", icon: "🏔️" },
   { id: "relocation", label: "Přemístění", icon: "🔄" },
   { id: "search", label: "Hledat", icon: "🔍" },
 ];
@@ -1089,6 +1195,7 @@ export default function App() {
         {activeTab === "floorc" && itemsWithChanges && <FloorCTab items={itemsWithChanges} />}
         {activeTab === "floorb" && itemsWithChanges && <FloorBTab items={itemsWithChanges} />}
         {activeTab === "dead" && itemsWithChanges && <DeadStockTab items={itemsWithChanges} />}
+        {activeTab === "floora" && itemsWithChanges && <FloorATab items={itemsWithChanges} positions={positions} />}
         {activeTab === "relocation" && itemsWithChanges && <RelocationTab items={itemsWithChanges} positions={positions} setPositions={setPositions} />}
         {activeTab === "search" && itemsWithChanges && <SearchTab items={itemsWithChanges} positions={positions} />}
         {activeTab !== "import" && !currentItems && (
